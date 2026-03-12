@@ -1,7 +1,12 @@
 import os
 import urllib.request
 
-def download_video():
+def download_video() -> None:
+    """
+    Downloads a sample traffic video to be used as a fallback testing data source.
+    If the `data` directory does not exist, it creates it.
+    If the file already exists, it skips the download.
+    """
     url = "https://github.com/intel-iot-devkit/sample-videos/raw/master/car-detection.mp4"
     output_path = "data/traffic.mp4"
     
@@ -20,3 +25,4 @@ def download_video():
 
 if __name__ == "__main__":
     download_video()
+

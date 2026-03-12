@@ -1,6 +1,5 @@
 import streamlit as st
 import requests
-import json
 import time
 
 API_URL = "http://localhost:8000"
@@ -12,7 +11,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS for UI aesthetics
+# Custom CSS for UI aesthetics including glassmorphism and animations
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
@@ -93,7 +92,7 @@ st.markdown("""
         100% { box-shadow: 0 0 20px rgba(255, 0, 85, 0.5); }
     }
     
-    img.video-stream {
+    img.video-stream, img[data-testid="stImage"] {
         width: 100%;
         border-radius: 20px;
         border: 1px solid rgba(255, 255, 255, 0.15);
@@ -121,7 +120,8 @@ with st.sidebar:
     if "emergency" not in st.session_state:
         st.session_state.emergency = False
         
-    def toggle_emergency():
+    def toggle_emergency() -> None:
+        """Callback to toggle the emergency override state on the backend API."""
         st.session_state.emergency = not st.session_state.emergency
         try:
             requests.post(f"{API_URL}/emergency/override?active={str(st.session_state.emergency).lower()}")
@@ -139,8 +139,8 @@ col1, col2 = st.columns([2, 1])
 
 with col1:
     st.subheader("Live Traffic Feed & Vision Pipeline")
-    # Stream the MJPEG directly inside an img tag
-    st.markdown(f'<img class="video-stream" src="{API_URL}/video-feed" alt="Video Stream">', unsafe_allow_html=True)
+    # Stream the MJPEG natively via st.image referencing the stream URL
+    st.image(f"{API_URL}/video-feed", use_column_width=True)
 
 with col2:
     st.subheader("System Status")
@@ -149,13 +149,20 @@ with col2:
     alert_placeholder = st.empty()
     active_lane_placeholder = st.empty()
     time_remaining_placeholder = st.empty()
+    
+    st.markdown("---")
+    st.markdown("#### Current: Northbound (Camera View)")
+    camera_light_status = st.empty()
+    st.markdown("---")
+    
     st.markdown("#### Vehicle Density")
     total_density_placeholder = st.empty()
-    st.markdown("<br/>", unsafe_allow_html=True)
+    st.markdown("#### Lane Vehicle Density")
     density_placeholder = st.empty()
 
-# Polling step
+# Polling and UI update loop
 try:
+    # Fetch real-time status from the FastAPI backend
     response = requests.get(f"{API_URL}/system-status")
     if response.status_code == 200:
         data = response.json()
@@ -163,48 +170,57 @@ try:
         is_emergency = data.get("emergency_mode", False)
         
         if is_emergency:
-            alert_placeholder.markdown('<div class="emergency-alert">🚨 EMERGENCY VEHICLE DETECTED - GREEN CORRIDOR ACTIVATED 🚨</div>', unsafe_allow_html=True)
+            alert_placeholder.markdown('<div class="emergency-alert">🚨 EMERGENCY MODE ACTIVE<br/>GREEN CORRIDOR: NORTHBOUND 🚨</div>', unsafe_allow_html=True)
         else:
             alert_placeholder.empty()
             
         active_lane = data.get("active_lane", "N/A")
-        active_lane_placeholder.markdown(f"**Current Green Light:** <span class='signal-green'>{active_lane}</span>", unsafe_allow_html=True)
+        northbound_is_green = ("Northbound" in active_lane)
+        
+        active_lane_placeholder.markdown(f"**Current Green Light:** <span class='signal-green' style='color:#00b8ff;'>{active_lane}</span>", unsafe_allow_html=True)
         
         rem = data.get("green_timer", 0)
         if "EMERGENCY" in active_lane:
-            time_remaining_placeholder.markdown("### Time Remaining: **N/A (HELD)**")
+            time_remaining_placeholder.markdown("### Next Change In: **N/A (HELD)**")
+            camera_light_status.markdown("##### Current Light Status: <span style='color:#00ff88; font-weight:bold;'>Green (Emergency)</span>", unsafe_allow_html=True)
         else:
             color = "green" if rem > 5 else "red"
             time_remaining_placeholder.markdown(f"### Next Change In: <span style='color:{color}'>{rem}s</span>", unsafe_allow_html=True)
+            
+            if northbound_is_green:
+                camera_light_status.markdown("##### Current Light Status: <span style='color:#00ff88; font-weight:bold;'>Green</span>", unsafe_allow_html=True)
+            else:
+                camera_light_status.markdown("##### Current Light Status: <span style='color:#ff0055; font-weight:bold;'>Red</span>", unsafe_allow_html=True)
         
-        # Density metrics
+        # Density metrics dictionary
         lanes = {
-            "Northbound": data.get("Northbound", 0),
-            "Southbound": data.get("Southbound", 0),
-            "Eastbound": data.get("Eastbound", 0),
-            "Westbound": data.get("Westbound", 0)
+            "Lane 1": data.get("Lane_1", 0),
+            "Lane 2": data.get("Lane_2", 0),
+            "Lane 3": data.get("Lane_3", 0),
+            "Lane 4": data.get("Lane_4", 0)
         }
         
         # Display Total Density at the top level
         total_density = sum(lanes.values())
-        total_density_placeholder.markdown(f"**Total Intersection Vehicle Density:** <span class='metric-value' style='font-size:1.5rem;'>{total_density}</span>", unsafe_allow_html=True)
+        total_density_placeholder.markdown(f"**Total Intersection Vehicle Density on Northbound:** <span class='metric-value' style='font-size:1.5rem;'>{total_density}</span>", unsafe_allow_html=True)
         
+        # Build HTML cards for each lane
         html_lanes = "<div>"
         for l, count in lanes.items():
             active_class = "active-lane" if (l == active_lane) else ""
-            html_lanes += f"""
-            <div class='glass-card {active_class}'>
-                <div style='display:flex; justify-content:space-between; align-items:center;'>
-                    <span class='metric-title'>{l}</span>
-                    <span class='metric-value'>{count}</span>
-                </div>
-            </div>
-            """
+            html_lanes += f"<div class='glass-card {active_class}'>"
+            html_lanes += f"<div style='display:flex; justify-content:space-between; align-items:center;'>"
+            html_lanes += f"<span class='metric-title'>{l}</span>"
+            html_lanes += f"<span class='metric-value'>{count}</span>"
+            html_lanes += "</div></div>"
         html_lanes += "</div>"
         density_placeholder.markdown(html_lanes, unsafe_allow_html=True)
         
 except requests.exceptions.ConnectionError:
-    alert_placeholder.error("API is offline. Ensure FastAPI is running.")
+    alert_placeholder.error("API is offline. Ensure FastAPI is running on port 8000.")
     
+# Sleep briefly before Streamlit reruns the script to continue polling
 time.sleep(1)
 st.rerun()
+
+
